@@ -1,0 +1,389 @@
+version: '3.8'
+
+name: redpanda-sr
+
+networks:
+  redpanda_network:
+    driver: bridge
+
+volumes:
+  redpanda-source-0: null
+  redpanda-source-1: null
+  redpanda-source-2: null
+  redpanda-destination-0: null
+  redpanda-destination-1: null
+  redpanda-destination-2: null
+  redpanda-source-new-0: null
+  redpanda-source-new-1: null
+  redpanda-source-new-2: null
+
+x-rp-common: &rp-common
+  image: docker.redpanda.com/redpandadata/redpanda:v25.3.10-amd64
+  networks: [redpanda_network]
+  healthcheck:
+    test: ["CMD", "rpk", "cluster", "info"]
+    interval: 10s
+    timeout: 15s
+    retries: 10
+
+# ========= Source Cluster =========
+
+services:
+
+  redpanda-source-0:
+    <<: *rp-common
+    container_name: redpanda-source-0
+    volumes: [redpanda-source-0:/var/lib/redpanda/data]
+    command:
+      - redpanda
+      - start
+      - --smp=1
+      - --memory=1G
+      - --mode=dev-container
+      - --default-log-level=info
+      - --kafka-addr=internal://0.0.0.0:9092,external://0.0.0.0:19092
+      - --advertise-kafka-addr=internal://redpanda-source-0:9092,external://host.docker.internal:19092
+      - --pandaproxy-addr=internal://0.0.0.0:8082,external://0.0.0.0:18082
+      - --advertise-pandaproxy-addr=internal://redpanda-source-0:8082,external://host.docker.internal:18082
+      - --schema-registry-addr=internal://0.0.0.0:8081,external://0.0.0.0:18081
+      - --rpc-addr=redpanda-source-0:33145
+      - --advertise-rpc-addr=redpanda-source-0:33145
+      - --seeds=redpanda-source-0:33145
+    ports:
+      - 18081:8081
+      - 18082:8082
+      - 19092:9092
+      - 19644:9644
+
+  redpanda-source-1:
+    <<: *rp-common
+    container_name: redpanda-source-1
+    volumes: [redpanda-source-1:/var/lib/redpanda/data]
+    command:
+      - redpanda
+      - start
+      - --smp=1
+      - --memory=1G
+      - --mode=dev-container
+      - --default-log-level=info
+      - --kafka-addr=internal://0.0.0.0:9092
+      - --advertise-kafka-addr=internal://redpanda-source-1:9092
+      - --rpc-addr=redpanda-source-1:33145
+      - --advertise-rpc-addr=redpanda-source-1:33145
+      - --seeds=redpanda-source-0:33145
+
+  redpanda-source-2:
+    <<: *rp-common
+    container_name: redpanda-source-2
+    volumes: [redpanda-source-2:/var/lib/redpanda/data]
+    command:
+      - redpanda
+      - start
+      - --smp=1
+      - --memory=1G
+      - --mode=dev-container
+      - --default-log-level=info
+      - --kafka-addr=internal://0.0.0.0:9092
+      - --advertise-kafka-addr=internal://redpanda-source-2:9092
+      - --rpc-addr=redpanda-source-2:33145
+      - --advertise-rpc-addr=redpanda-source-2:33145
+      - --seeds=redpanda-source-0:33145
+
+  redpanda-source-consumer:
+    image: docker.redpanda.com/redpandadata/redpanda:v25.3.10-amd64
+    container_name: redpanda-source-consumer
+    networks: [redpanda_network]
+    entrypoint: []
+    command:
+      - rpk
+      - topic
+      - consume
+      - topic-1
+      - --brokers
+      - redpanda-source-0:9092,redpanda-source-1:9092,redpanda-source-2:9092
+      - --group
+      - source_cg_topic-1_v1
+    depends_on:
+      redpanda-source-0:
+        condition: service_healthy
+      redpanda-source-1:
+        condition: service_healthy
+      redpanda-source-2:
+        condition: service_healthy
+
+  redpanda-source-producer:
+    image: docker.redpanda.com/redpandadata/redpanda:v25.3.10-amd64
+    container_name: redpanda-source-producer
+    networks: [redpanda_network]
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        rpk topic create topic-1 \
+          --brokers redpanda-source-0:9092 \
+          --partitions 3 \
+          --replicas 3 2>/dev/null || true
+        for i in $$(seq 1 10000); do
+          TIMESTAMP=$$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          echo "{\"id\": $$i, \"timestamp\": \"$$TIMESTAMP\", \"payload\": \"record-$$i\"}" \
+            | rpk topic produce topic-1 \
+                --brokers redpanda-source-0:9092,redpanda-source-1:9092,redpanda-source-2:9092 \
+                --key "key-$$i"
+          echo "Produced record $$i / 10000"
+          sleep 1
+        done
+        echo "Done. 10000 records produced to topic-1."
+    depends_on:
+      redpanda-source-0:
+        condition: service_healthy
+      redpanda-source-1:
+        condition: service_healthy
+      redpanda-source-2:
+        condition: service_healthy
+
+# ========= Destination Cluster =========
+
+  redpanda-destination-0:
+    <<: *rp-common
+    container_name: redpanda-destination-0
+    volumes: [redpanda-destination-0:/var/lib/redpanda/data]
+    command:
+      - redpanda
+      - start
+      - --smp=1
+      - --memory=1G
+      - --mode=dev-container
+      - --default-log-level=info
+      - --kafka-addr=internal://0.0.0.0:9092,external://0.0.0.0:29092
+      - --advertise-kafka-addr=internal://redpanda-destination-0:9092,external://host.docker.internal:29092
+      - --pandaproxy-addr=internal://0.0.0.0:8082,external://0.0.0.0:28082
+      - --advertise-pandaproxy-addr=internal://redpanda-destination-0:8082,external://host.docker.internal:28082
+      - --schema-registry-addr=internal://0.0.0.0:8081,external://0.0.0.0:28081
+      - --rpc-addr=redpanda-destination-0:33145
+      - --advertise-rpc-addr=redpanda-destination-0:33145
+      - --seeds=redpanda-destination-0:33145
+    ports:
+      - 28081:8081
+      - 28082:8082
+      - 29092:9092
+      - 29644:9644
+
+  redpanda-destination-1:
+    <<: *rp-common
+    container_name: redpanda-destination-1
+    volumes: [redpanda-destination-1:/var/lib/redpanda/data]
+    command:
+      - redpanda
+      - start
+      - --smp=1
+      - --memory=1G
+      - --mode=dev-container
+      - --default-log-level=info
+      - --kafka-addr=internal://0.0.0.0:9092
+      - --advertise-kafka-addr=internal://redpanda-destination-1:9092
+      - --rpc-addr=redpanda-destination-1:33145
+      - --advertise-rpc-addr=redpanda-destination-1:33145
+      - --seeds=redpanda-destination-0:33145
+
+  redpanda-destination-2:
+    <<: *rp-common
+    container_name: redpanda-destination-2
+    volumes: [redpanda-destination-2:/var/lib/redpanda/data]
+    command:
+      - redpanda
+      - start
+      - --smp=1
+      - --memory=1G
+      - --mode=dev-container
+      - --default-log-level=info
+      - --kafka-addr=internal://0.0.0.0:9092
+      - --advertise-kafka-addr=internal://redpanda-destination-2:9092
+      - --rpc-addr=redpanda-destination-2:33145
+      - --advertise-rpc-addr=redpanda-destination-2:33145
+      - --seeds=redpanda-destination-0:33145
+
+  console-destination:
+    container_name: redpanda-console-destination
+    image: docker.redpanda.com/redpandadata/console:v3.2.2
+    networks:
+      - redpanda_network
+    entrypoint: /bin/sh
+    command: -c 'echo "$$CONSOLE_CONFIG_FILE" > /tmp/config.yml; /app/console'
+    environment:
+      CONFIG_FILEPATH: /tmp/config.yml
+      CONSOLE_CONFIG_FILE: |
+        kafka:
+          brokers: ["redpanda-destination-1:9092"]
+        schemaRegistry:
+          enabled: true
+          urls: ["http://redpanda-destination-1:8081"]
+        redpanda:
+          adminApi:
+            enabled: true
+            urls: ["http://redpanda-destination-1:9644"]
+    ports:
+      - 18080:8080
+    depends_on:
+      - redpanda-destination-1
+
+  redpanda-destination-producer:
+    image: docker.redpanda.com/redpandadata/redpanda:v25.3.10-amd64
+    container_name: redpanda-destination-producer
+    networks: [redpanda_network]
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        rpk topic create topic-1 \
+          --brokers redpanda-destination-0:9092 \
+          --partitions 3 \
+          --replicas 3 2>/dev/null || true
+        for i in $$(seq 1 10000); do
+          TIMESTAMP=$$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          echo "{\"id\": $$i, \"timestamp\": \"$$TIMESTAMP\", \"payload\": \"record-$$i\"}" \
+            | rpk topic produce topic-1 \
+                --brokers redpanda-destination-0:9092,redpanda-destination-1:9092,redpanda-destination-2:9092 \
+                --key "key-$$i"
+          echo "Produced record $$i / 10000"
+          sleep 1
+        done
+        echo "Done. 10000 records produced to topic-1."
+    depends_on:
+      redpanda-destination-0:
+        condition: service_healthy
+      redpanda-destination-1:
+        condition: service_healthy
+      redpanda-destination-2:
+        condition: service_healthy
+
+  redpanda-destination-consumer:
+    image: docker.redpanda.com/redpandadata/redpanda:v25.3.10-amd64
+    container_name: redpanda-destination-consumer
+    networks: [redpanda_network]
+    entrypoint: []
+    command:
+      - rpk
+      - topic
+      - consume
+      - topic-1
+      - --brokers
+      - redpanda-destination-0:9092,redpanda-destination-1:9092,redpanda-destination-2:9092
+      - --group
+      - source_cg_topic-1_v1
+    depends_on:
+      redpanda-destination-0:
+        condition: service_healthy
+      redpanda-destination-1:
+        condition: service_healthy
+      redpanda-destination-2:
+        condition: service_healthy
+
+# ========= New Source Cluster (failback target) =========
+
+  redpanda-source-new-0:
+    <<: *rp-common
+    container_name: redpanda-source-new-0
+    volumes: [redpanda-source-new-0:/var/lib/redpanda/data]
+    command:
+      - redpanda
+      - start
+      - --smp=1
+      - --memory=1G
+      - --mode=dev-container
+      - --default-log-level=info
+      - --kafka-addr=internal://0.0.0.0:9092,external://0.0.0.0:39092
+      - --advertise-kafka-addr=internal://redpanda-source-new-0:9092,external://host.docker.internal:39092
+      - --pandaproxy-addr=internal://0.0.0.0:8082,external://0.0.0.0:38082
+      - --advertise-pandaproxy-addr=internal://redpanda-source-new-0:8082,external://host.docker.internal:38082
+      - --schema-registry-addr=internal://0.0.0.0:8081,external://0.0.0.0:38081
+      - --rpc-addr=redpanda-source-new-0:33145
+      - --advertise-rpc-addr=redpanda-source-new-0:33145
+      - --seeds=redpanda-source-new-0:33145
+    ports:
+      - 38081:8081
+      - 38082:8082
+      - 39092:9092
+      - 39644:9644
+
+  redpanda-source-new-1:
+    <<: *rp-common
+    container_name: redpanda-source-new-1
+    volumes: [redpanda-source-new-1:/var/lib/redpanda/data]
+    command:
+      - redpanda
+      - start
+      - --smp=1
+      - --memory=1G
+      - --mode=dev-container
+      - --default-log-level=info
+      - --kafka-addr=internal://0.0.0.0:9092
+      - --advertise-kafka-addr=internal://redpanda-source-new-1:9092
+      - --rpc-addr=redpanda-source-new-1:33145
+      - --advertise-rpc-addr=redpanda-source-new-1:33145
+      - --seeds=redpanda-source-new-0:33145
+
+  redpanda-source-new-2:
+    <<: *rp-common
+    container_name: redpanda-source-new-2
+    volumes: [redpanda-source-new-2:/var/lib/redpanda/data]
+    command:
+      - redpanda
+      - start
+      - --smp=1
+      - --memory=1G
+      - --mode=dev-container
+      - --default-log-level=info
+      - --kafka-addr=internal://0.0.0.0:9092
+      - --advertise-kafka-addr=internal://redpanda-source-new-2:9092
+      - --rpc-addr=redpanda-source-new-2:33145
+      - --advertise-rpc-addr=redpanda-source-new-2:33145
+      - --seeds=redpanda-source-new-0:33145
+
+  redpanda-source-new-producer:
+    image: docker.redpanda.com/redpandadata/redpanda:v25.3.10-amd64
+    container_name: redpanda-source-new-producer
+    networks: [redpanda_network]
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        rpk topic create topic-1 \
+          --brokers redpanda-source-new-0:9092 \
+          --partitions 3 \
+          --replicas 3 2>/dev/null || true
+        for i in $$(seq 1 10000); do
+          TIMESTAMP=$$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          echo "{\"id\": $$i, \"timestamp\": \"$$TIMESTAMP\", \"payload\": \"record-$$i\"}" \
+            | rpk topic produce topic-1 \
+                --brokers redpanda-source-new-0:9092,redpanda-source-new-1:9092,redpanda-source-new-2:9092 \
+                --key "key-$$i"
+          echo "Produced record $$i / 10000"
+          sleep 1
+        done
+        echo "Done. 10000 records produced to topic-1."
+    depends_on:
+      redpanda-source-new-0:
+        condition: service_healthy
+      redpanda-source-new-1:
+        condition: service_healthy
+      redpanda-source-new-2:
+        condition: service_healthy
+
+  redpanda-source-new-consumer:
+    image: docker.redpanda.com/redpandadata/redpanda:v25.3.10-amd64
+    container_name: redpanda-source-new-consumer
+    networks: [redpanda_network]
+    entrypoint: []
+    command:
+      - rpk
+      - topic
+      - consume
+      - topic-1
+      - --brokers
+      - redpanda-source-new-0:9092,redpanda-source-new-1:9092,redpanda-source-new-2:9092
+      - --group
+      - source_cg_topic-1_v1
+    depends_on:
+      redpanda-source-new-0:
+        condition: service_healthy
+      redpanda-source-new-1:
+        condition: service_healthy
+      redpanda-source-new-2:
+        condition: service_healthy

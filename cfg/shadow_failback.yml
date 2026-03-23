@@ -1,0 +1,38 @@
+name: dr-failback-shadow-link
+client_options:
+  bootstrap_servers:
+  - redpanda-destination-0:9092
+  - redpanda-destination-1:9092
+  - redpanda-destination-2:9092
+  # authentication_configuration:
+  #   username: username
+  #   password: password
+  #   scram_mechanism: SCRAM-SHA-256
+  metadata_max_age_ms: 10000
+  connection_timeout_ms: 1000
+  retry_backoff_ms: 100
+  fetch_wait_max_ms: 100
+  fetch_min_bytes: 1
+  fetch_max_bytes: 1048576
+topic_metadata_sync_options:
+  interval: 30s
+  auto_create_shadow_topic_filters:
+  - pattern_type: LITERAL
+    filter_type: INCLUDE
+    name: '*'
+  shadowed_topic_properties:
+  - retention.ms
+  - segment.ms
+consumer_offset_sync_options:
+  interval: 30s
+  enabled: true
+  group_filters:
+  - pattern_type: LITERAL
+    filter_type: INCLUDE
+    name: '*'
+security_sync_options:
+  interval: 30s
+  role_filters:
+  - pattern_type: LITERAL
+    filter_type: INCLUDE
+    name: '*'
