@@ -8,10 +8,22 @@ This repository contains a Docker Compose-based demo of an **Active-Passive Disa
 |---|---|---|
 | `redpanda-source` | Active | Handles all production traffic (producers + consumers) |
 | `redpanda-destination` | Passive (DR) | Continuously receives replicated data; read-only until failover |
+| `redpanda-source-new` | Failback Target | New active cluster provisioned after failover; receives data replicated back from the destination cluster before resuming production traffic | 
 
 Shadow Linking replicates topics, topic properties, ACLs, consumer group offsets, and schema data from the source cluster to the destination cluster asynchronously.
 
 ---
+
+### Client Containers
+
+| Container | Type | Cluster | Topic | Consumer Group | Description |
+|---|---|---|---|---|---|
+| `redpanda-source-producer` | Producer | `redpanda-source` | `topic-1` | — | Original producer — active during normal mode |
+| `redpanda-source-consumer` | Consumer | `redpanda-source` | `topic-1` | `source_cg_topic-1_v1` | Original consumer — active during normal mode |
+| `redpanda-destination-producer` | Producer | `redpanda-destination` | `topic-1` | — | Failover producer — started after failover when destination becomes the active cluster |
+| `redpanda-destination-consumer` | Consumer | `redpanda-destination` | `topic-1` | `source_cg_topic-1_v1` | Failover consumer — started after failover when destination becomes the active cluster |
+| `redpanda-source-new-producer` | Producer | `redpanda-source-new` | `topic-1` | — | Failback producer — started after failback when the new source cluster resumes production traffic |
+| `redpanda-source-new-consumer` | Consumer | `redpanda-source-new` | `topic-1` | `source_cg_topic-1_v1` | Failback consumer — started after failback when the new source cluster resumes production traffic |
 
 ## Project Structure
 
